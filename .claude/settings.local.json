@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git init *)"
+      "Bash(git init *)",
+      "Bash(git commit -m '🎉 initial commit: set up Tauri project with Vite + JavaScript *)"
     ]
   }
 }

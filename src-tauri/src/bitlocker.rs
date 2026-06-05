@@ -64,7 +64,7 @@ pub fn unlock_and_mount(bins: &BinPaths, device: &str, passwd: &str) -> Result<S
 
     let df = format!("{}/dislocker-file", fm);
     log_info!("[MOUNT] Step 2: ntfs-3g (Touch ID)...");
-    run_env(np, ld, &["-o", "allow_other,local,volname=BitLocker", &df, dm])?;
+    run_env(np, ld, &["-o", "allow_other,local,auto_xattr,volname=BitLocker", &df, dm])?;
     log_info!("[MOUNT] OK");
     Ok(dm.to_string())
 }
