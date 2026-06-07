@@ -148,8 +148,10 @@ h1 {
 .card h2 {
   font-size: 15px;
   font-weight: 600;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
   color: var(--text);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
 }
 
 /* Toolbar */
@@ -157,8 +159,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 4px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 #status-text {
@@ -213,9 +214,17 @@ h1 {
 
 .disk-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
 }
+
+/* Column widths */
+.disk-table thead th:first-child { width: 100px; }
+.disk-table thead th:nth-child(3) { width: 95px; }
+.disk-table thead th:nth-child(4) { width: 72px; }
+.disk-table thead th:nth-child(5) { width: 72px; }
+.disk-table thead th:last-child  { width: 125px; }
 
 .disk-table th {
   text-align: left;
@@ -234,6 +243,21 @@ h1 {
   vertical-align: middle;
 }
 
+.disk-table td:first-child,
+.disk-table td:nth-child(3),
+.disk-table td:nth-child(4),
+.disk-table td:nth-child(5) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.disk-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
+  overflow: visible;
+}
+
 .disk-table tr:last-child td {
   border-bottom: none;
 }
@@ -244,6 +268,9 @@ h1 {
 
 .disk-name {
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .disk-device {
@@ -254,6 +281,7 @@ h1 {
 
 .disk-size {
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .bitlocker-badge {
@@ -296,6 +324,15 @@ h1 {
 .action-btn.unlock:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.action-btn.ntfs-mount {
+  background: #2e7d32;
+  color: white;
+}
+
+.action-btn.ntfs-mount:hover {
+  background: #1b5e20;
 }
 
 .action-btn.mounted {

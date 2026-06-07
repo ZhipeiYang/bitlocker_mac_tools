@@ -36,3 +36,4 @@ release-*.log
 # --- OS metadata ---
 Thumbs.db
 Desktop.ini
+\n# Kun SDD cache\n.kunsdd/

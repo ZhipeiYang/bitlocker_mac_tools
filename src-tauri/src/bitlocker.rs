@@ -76,3 +76,50 @@ pub fn unmount_and_lock() -> Result<String, String> {
     let _ = run(&["diskutil", "unmount", "/Volumes/BitLocker"]);
     Ok("Unmounted and locked.".to_string())
 }
+
+/// Mount a non-BitLocker NTFS volume using ntfs-3g directly
+pub fn mount_ntfs(bins: &BinPaths, device: &str, volume_name: &str) -> Result<String, String> {
+    let np = &bins.ntfs_bin;
+    let ld = &bins.lib_dir;
+
+    // Clean up any leftover
+    let _ = run(&["pkill", "-9", "ntfs-3g"]);
+
+    // Build mount point: /Volumes/NTFS-<volume_name>
+    let safe_name = if volume_name.is_empty() {
+        device.replace('/', "_")
+    } else {
+        volume_name.to_string()
+    };
+    // Sanitize: only keep alphanumeric, underscore, hyphen
+    let safe_name: String = safe_name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let mount_point = format!("/Volumes/NTFS-{}", safe_name);
+
+    log_info!("[NTFS] Mount point: {}", mount_point);
+
+    // Make sure mount point exists
+    run(&["mkdir", "-p", &mount_point])?;
+
+    log_info!("[NTFS] Mounting {} -> {} via ntfs-3g", device, mount_point);
+    run_env(np, ld, &[
+        "-o", "allow_other,local,auto_xattr,volname=NTFS",
+        device,
+        &mount_point,
+    ])?;
+
+    log_info!("[NTFS] Mount OK at {}", mount_point);
+    Ok(mount_point)
+}
+
+/// Unmount a specific mount point (used for plain NTFS mounts)
+pub fn unmount_ntfs(mount_point: &str) -> Result<String, String> {
+    log_info!("[NTFS] Unmounting {}", mount_point);
+    let _ = run(&["pkill", "-9", "ntfs-3g"]);
+    let _ = run(&["diskutil", "unmount", mount_point]);
+    // Also try umount as fallback
+    let _ = run(&["umount", mount_point]);
+    Ok(format!("Unmounted {}.", mount_point))
+}

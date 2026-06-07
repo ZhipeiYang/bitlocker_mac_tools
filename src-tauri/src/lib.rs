@@ -3,6 +3,7 @@ mod log;
 mod bitlocker;
 mod commands;
 mod disk;
+mod tray;
 
 use commands::AppState;
 use std::fs;
@@ -55,12 +56,26 @@ pub fn run() {
 
             log_info!("[SETUP] all binaries and libs extracted to {:?}", tmp);
             app.manage(AppState { bins });
+
+            // ── Setup system tray ──
+            if let Err(e) = crate::tray::setup_tray(app) {
+                log_error!("[SETUP] tray setup failed: {}", e);
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let _ = window.hide();
+                api.prevent_close();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_disks,
             commands::unlock_and_mount,
             commands::unmount_and_lock,
+            commands::mount_ntfs,
+            commands::unmount_ntfs,
             commands::ping,
         ])
         .run(tauri::generate_context!())

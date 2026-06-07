@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, emit } from "@tauri-apps/api/event";
 
 let volumes = [];
 
@@ -82,10 +83,12 @@ function renderVolumes() {
       </td>
       <td><span class="disk-size">${escapeHtml(v.size)}</span></td>
       <td><span class="bitlocker-badge ${v.is_bitlocker ? "yes" : "no"}">${v.is_bitlocker ? "Yes" : "No"}</span></td>
-      <td><span class="status-dot ${v.is_mounted ? "unlocked" : "locked"}"></span>${v.is_mounted ? "Mounted" : "Locked"}</td>
+      <td><span class="status-dot ${v.is_mounted ? "unlocked" : "locked"}"></span>${v.is_mounted ? "Mounted" : v.is_ntfs ? "NTFS" : "Locked"}</td>
       <td>${v.is_mounted
         ? `<button class="action-btn unmount-btn" data-idx="${i}" data-action="unmount">Unmount</button>`
-        : `<button class="action-btn unlock" data-idx="${i}" data-action="unlock">Unlock</button>`
+        : v.is_ntfs
+          ? `<button class="action-btn ntfs-mount" data-idx="${i}" data-action="mount-ntfs">Mount NTFS</button>`
+          : `<button class="action-btn unlock" data-idx="${i}" data-action="unlock">Unlock</button>`
       }</td>
     </tr>`;
   }
@@ -101,6 +104,7 @@ function attachButtonListeners() {
     if (!vol) return;
     el.addEventListener("click", () => {
       if (el.dataset.action === "unlock") openModal(vol);
+      else if (el.dataset.action === "mount-ntfs") handleMountNtfs(vol);
       else if (el.dataset.action === "unmount") handleUnmount(vol);
     });
   });
@@ -144,7 +148,11 @@ modalConfirm.addEventListener("click", async () => {
       password: blPw,
     });
     hideProgress(); showProgress("Mounted successfully!");
-    setTimeout(async () => { closeModal(); await scanDisks(); }, 1500);
+    setTimeout(async () => {
+      closeModal();
+      await scanDisks();
+      emit("tray-refresh");
+    }, 1500);
   } catch (err) {
     hideProgress();
     showError(typeof err === "string" ? err : err.message || "Failed");
@@ -154,18 +162,70 @@ modalConfirm.addEventListener("click", async () => {
 
 modalBLPass.addEventListener("keydown", (e) => { if (e.key === "Enter") modalConfirm.click(); });
 
+// ── Mount NTFS ──
+async function handleMountNtfs(vol) {
+  setStatus("Mounting NTFS...");
+  try {
+    const mountPoint = await invoke("mount_ntfs", {
+      device: vol.device,
+      volumeName: vol.volume_name || vol.name || "NTFS",
+    });
+    setStatus("NTFS mounted at: " + mountPoint);
+    await scanDisks();
+    emit("tray-refresh");
+  } catch (err) {
+    setStatus(typeof err === "string" ? err : err.message || "Mount failed", true);
+  }
+}
+
 // ── Unmount ──
 async function handleUnmount(vol) {
-  setStatus("Unmounting...");
-  try {
-    const result = await invoke("unmount_and_lock");
-    setStatus("Unmounted: " + result);
-    await scanDisks();
-  } catch (err) {
-    setStatus(typeof err === "string" ? err : err.message || "Unmount failed", true);
+  if (vol.mount_point) {
+    setStatus("Unmounting...");
+    try {
+      if (vol.is_bitlocker || vol.mount_point.includes("BitLocker")) {
+        const result = await invoke("unmount_and_lock");
+        setStatus("Unmounted: " + result);
+      } else {
+        const result = await invoke("unmount_ntfs", {
+          mountPoint: vol.mount_point,
+        });
+        setStatus("Unmounted: " + result);
+      }
+      await scanDisks();
+      emit("tray-refresh");
+    } catch (err) {
+      setStatus(typeof err === "string" ? err : err.message || "Unmount failed", true);
+    }
+  } else {
+    setStatus("No mount point found for this volume", true);
   }
 }
 
 // ── Init ──
 scanBtn.addEventListener("click", scanDisks);
 scanDisks();
+
+// ── Listen for tray "Unlock BitLocker" event ──
+listen("open-unlock-modal", (event) => {
+  const data = event.payload;
+  let vol = volumes.find(v => v.device === data.device);
+  if (!vol) {
+    vol = {
+      device: data.device,
+      volume_name: data.volume_name || "",
+      name: "",
+      size: data.size || "",
+      is_bitlocker: true,
+      is_ntfs: false,
+      is_mounted: false,
+      mount_point: null,
+      filesystem_type: "Microsoft Basic Data",
+      is_internal: false,
+    };
+  }
+  const modalEl = document.getElementById("modal");
+  if (modalEl && modalEl.classList.contains("hidden")) {
+    openModal(vol);
+  }
+});

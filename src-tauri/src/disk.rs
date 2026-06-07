@@ -8,6 +8,7 @@ pub struct VolumeInfo {
     pub size: String,
     pub filesystem_type: String,
     pub is_bitlocker: bool,
+    pub is_ntfs: bool,
     pub volume_name: String,
     pub is_mounted: bool,
     pub mount_point: Option<String>,
@@ -83,6 +84,8 @@ pub fn list_volumes() -> Result<Vec<VolumeInfo>, String> {
 
             // Only flag as BitLocker via content type check
             let is_bitlocker = type_field == "Microsoft Basic Data";
+            // We'll refine is_ntfs after enrichment below
+            let is_ntfs = false;
 
             log_info!(
                 "[DISK]   type='{}' size='{}' id='{}'",
@@ -123,6 +126,7 @@ pub fn list_volumes() -> Result<Vec<VolumeInfo>, String> {
                 size: size_field,
                 filesystem_type: type_field,
                 is_bitlocker,
+                is_ntfs,
                 volume_name: String::new(),
                 is_mounted: false,
                 mount_point: None,
@@ -145,26 +149,32 @@ pub fn list_volumes() -> Result<Vec<VolumeInfo>, String> {
             let is_mounted = info.is_mounted;
             let mount_pt = info.mount_point.clone();
             let is_bl = info.is_bitlocker;
+            let is_ntfs = info.is_ntfs;
 
             vol.volume_name = info.volume_name;
             vol.is_mounted = info.is_mounted;
             vol.mount_point = info.mount_point;
+            vol.is_ntfs = is_ntfs;
             if !vol.is_bitlocker && is_bl {
                 vol.is_bitlocker = true;
             }
+            // If File System Personality shows NTFS → it's a plain NTFS volume, NOT BitLocker
+            if is_ntfs {
+                vol.is_ntfs = true;
+                vol.is_bitlocker = false; // NTFS personality overrides BitLocker
+            }
             log_info!(
-                "[DISK]     -> name='{}', mounted={}, mount_point={:?}",
-                vol_name, is_mounted, mount_pt
+                "[DISK]     -> name='{}', mounted={}, mount_point={:?}, ntfs={}, bitlocker={}",
+                vol_name, is_mounted, mount_pt, vol.is_ntfs, vol.is_bitlocker
             );
         } else {
             log_info!("[DISK]     -> diskutil info failed");
         }
     }
 
-    // Check for active FUSE mounts (dislocker-fuse + ntfs-3g)
-    let old_mount = check_fuse_mount();
-    if let Some(ref mp) = old_mount {
-        // Find the device that's mounted here (we know it's the first BitLocker candidate)
+    // Check for existing FUSE mounts (dislocker-fuse + ntfs-3g)
+    let (fuse_mount, ntfs_mounts) = check_fuse_mounts();
+    if let Some(ref mp) = fuse_mount {
         for vol in &mut volumes {
             if vol.is_bitlocker || vol.filesystem_type == "Microsoft Basic Data" {
                 vol.is_mounted = true;
@@ -174,31 +184,67 @@ pub fn list_volumes() -> Result<Vec<VolumeInfo>, String> {
             }
         }
     }
+    // Mark any plain NTFS volumes found via ntfs-3g mounts
+    // Match by mount point name -> volume name (same sanitization as in bitlocker::mount_ntfs)
+    for vol in &mut volumes {
+        let safe_vol_name: String = vol
+            .volume_name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        let expected_mp = format!("/Volumes/NTFS-{}", safe_vol_name);
+        let alt_mp = format!("/Volumes/NTFS-{}", vol.device.replace('/', "_"));
+
+        for mp in &ntfs_mounts {
+            if *mp == expected_mp || *mp == alt_mp {
+                vol.is_mounted = true;
+                vol.mount_point = Some(mp.clone());
+                if !vol.is_bitlocker {
+                    vol.is_ntfs = true;
+                }
+                log_info!("[DISK]   -> matched {} to NTFS mount at {}", vol.device, mp);
+                break;
+            }
+        }
+    }
 
     log_info!("[DISK] list_volumes returning {} volumes", volumes.len());
     Ok(volumes)
 }
 
-/// Check if a BitLocker FUSE mount is active
-fn check_fuse_mount() -> Option<String> {
-    let output = Command::new("mount").output().ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
+/// Check for active FUSE mounts.
+/// Returns (BitLocker mount_point, list of mount points for plain NTFS mounts)
+fn check_fuse_mounts() -> (Option<String>, Vec<String>) {
+    let output = Command::new("mount").output().ok();
+    let text = match output {
+        Some(ref o) => String::from_utf8_lossy(&o.stdout).to_string(),
+        None => return (None, vec![]),
+    };
+    let mut bl_mount: Option<String> = None;
+    let mut ntfs_mounts: Vec<String> = vec![];
+
     for line in text.lines() {
+        // BitLocker FUSE mount (ntfs-3g on dislocker-file)
         if line.contains("BitLockerData") && line.contains("macfuse") {
-            // Extract the mount point
             if let Some(mp_start) = line.find(" on ") {
                 let rest = &line[mp_start + 4..];
                 if let Some(end) = rest.find(" (") {
-                    return Some(rest[..end].to_string());
+                    bl_mount = Some(rest[..end].to_string());
                 }
             }
         }
-        if line.contains("dislocker-fuse") && line.contains("BitLocker") && !line.contains("BitLockerData") {
-            // We found the FUSE mount, it might not have ntfs-3g yet
-            // Still report it
+        // Plain NTFS mount via ntfs-3g: "ntfs-3g on /Volumes/NTFS-... (macfuse, ...)"
+        if line.starts_with("ntfs-3g") && line.contains(" on /Volumes/NTFS-") {
+            if let Some(mp_start) = line.find(" on ") {
+                let rest = &line[mp_start + 4..];
+                if let Some(end) = rest.find(" (") {
+                    let mp = rest[..end].to_string();
+                    ntfs_mounts.push(mp);
+                }
+            }
         }
     }
-    None
+    (bl_mount, ntfs_mounts)
 }
 
 struct VolumeDetail {
@@ -206,6 +252,7 @@ struct VolumeDetail {
     is_mounted: bool,
     mount_point: Option<String>,
     is_bitlocker: bool,
+    is_ntfs: bool,
 }
 
 /// Get detailed info about a volume using `diskutil info`
@@ -221,6 +268,7 @@ fn get_volume_detail(device: &str) -> Result<VolumeDetail, String> {
             is_mounted: false,
             mount_point: None,
             is_bitlocker: false,
+            is_ntfs: false,
         });
     }
 
@@ -230,6 +278,7 @@ fn get_volume_detail(device: &str) -> Result<VolumeDetail, String> {
         is_mounted: false,
         mount_point: None,
         is_bitlocker: false,
+        is_ntfs: false,
     };
 
     for line in text.lines() {
@@ -247,6 +296,12 @@ fn get_volume_detail(device: &str) -> Result<VolumeDetail, String> {
                 "Content (IOContent)" => {
                     if v.contains("Microsoft Basic Data") {
                         detail.is_bitlocker = true;
+                    }
+                }
+                "File System Personality" => {
+                    let fs = v.to_lowercase();
+                    if fs.contains("ntfs") || fs.contains("windows_ntfs") {
+                        detail.is_ntfs = true;
                     }
                 }
                 _ => {}
