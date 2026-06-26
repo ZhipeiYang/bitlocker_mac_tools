@@ -25,6 +25,21 @@
     </header>
 
     <main>
+      <!-- Dependency status banner -->
+      <section id="dep-banner" class="dep-banner hidden">
+        <div class="dep-banner-content">
+          <span class="dep-banner-icon">⚠️</span>
+          <div class="dep-banner-text">
+            <strong id="dep-title">Missing Dependency</strong>
+            <span id="dep-message"></span>
+          </div>
+          <div class="dep-banner-actions">
+            <button id="dep-install-btn" class="btn primary small">Install</button>
+            <button id="dep-retry-btn" class="btn small">Retry Check</button>
+          </div>
+        </div>
+      </section>
+
       <section id="disks-section" class="card">
         <div id="toolbar">
           <button id="scan-btn" class="btn primary">Scan Drives</button>

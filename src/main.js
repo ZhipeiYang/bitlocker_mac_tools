@@ -137,11 +137,11 @@ modalConfirm.addEventListener("click", async () => {
   const blPw = modalBLPass.value.trim();
   if (!blPw) { showError("Please enter a BitLocker password."); return; }
 
-  hideError(); showProgress("Authenticating via Touch ID...");
+  hideError(); showProgress("Touch ID authentication…");
   modalConfirm.disabled = true;
 
   try {
-    showProgress("Mounting (may ask for Touch ID)...");
+    showProgress("Mounting via Touch ID…");
 
     const mountPoint = await invoke("unlock_and_mount", {
       device: vol.device,
@@ -204,6 +204,105 @@ async function handleUnmount(vol) {
 
 // ── Init ──
 scanBtn.addEventListener("click", scanDisks);
+
+// ── Dependency check ──
+const depBanner = $("dep-banner");
+const depTitle = $("dep-title");
+const depMessage = $("dep-message");
+const depInstallBtn = $("dep-install-btn");
+const depRetryBtn = $("dep-retry-btn");
+
+async function checkDependencies() {
+  try {
+    const status = await invoke("check_dependencies");
+    if (status.all_ok) {
+      depBanner.classList.add("hidden");
+    } else {
+      const dep = status.macfuse;
+      if (!dep.installed) {
+        // macFUSE not installed at all → show install banner
+        depTitle.textContent = `${dep.name} Required`;
+        depMessage.textContent = dep.detail || "Please install to use BitLocker & NTFS features.";
+        depInstallBtn.textContent = "Install";
+        depInstallBtn.classList.remove("success");
+        depInstallBtn.disabled = false;
+        depBanner.classList.remove("hidden");
+      } else if (!status.macfuse_extension_loaded) {
+        // macFUSE installed but extension not authorized
+        depTitle.textContent = `${dep.name} Extension Not Authorized`;
+        depMessage.textContent = dep.detail || "Please authorize in System Settings.";
+        depInstallBtn.textContent = "Open System Settings";
+        depInstallBtn.classList.remove("success");
+        depInstallBtn.disabled = false;
+        depBanner.classList.remove("hidden");
+      } else {
+        depBanner.classList.add("hidden");
+      }
+    }
+  } catch (err) {
+    console.error("Dependency check failed:", err);
+    depBanner.classList.add("hidden");
+  }
+}
+
+depInstallBtn.addEventListener("click", async () => {
+  depInstallBtn.disabled = true;
+
+  // Check current state: if macFUSE installed but extension not loaded, open System Settings
+  const currentStatus = await invoke("check_dependencies").catch(() => null);
+  if (currentStatus && currentStatus.macfuse.installed && !currentStatus.macfuse_extension_loaded) {
+    depInstallBtn.textContent = "Opening...";
+    depTitle.textContent = "Authorize System Extension";
+    depMessage.textContent = "Opening System Settings → Privacy & Security. Look for the macFUSE entry and click Allow.";
+    try {
+      await invoke("open_system_settings_security");
+    } catch (_) {
+      depMessage.textContent = "Please open System Settings → Privacy & Security manually and click Allow for macFUSE.";
+    }
+    depInstallBtn.disabled = false;
+    depInstallBtn.textContent = "Open System Settings";
+    return;
+  }
+
+  depInstallBtn.textContent = "Installing...";
+  depMessage.textContent = "Touch ID verification will be used to authorize the installation.";
+  depTitle.textContent = "Installing macFUSE...";
+
+  try {
+    const result = await invoke("install_macfuse");
+    depTitle.textContent = "Installation Complete";
+    depMessage.textContent = result;
+    depInstallBtn.textContent = "Installed ✓";
+    depInstallBtn.classList.add("success");
+    setTimeout(checkDependencies, 3000);
+  } catch (err) {
+    const msg = typeof err === "string" ? err : err.message || "Unknown error";
+    if (msg.toLowerCase().includes("cancel")) {
+      depTitle.textContent = "Installation Cancelled";
+      depMessage.textContent = "You can try again anytime.";
+      depInstallBtn.textContent = "Install";
+      depInstallBtn.disabled = false;
+    } else {
+      depTitle.textContent = "Installation Failed";
+      depMessage.textContent = msg;
+      depInstallBtn.textContent = "Retry Install";
+      depInstallBtn.disabled = false;
+    }
+  }
+});
+
+depRetryBtn.addEventListener("click", () => {
+  depRetryBtn.disabled = true;
+  depRetryBtn.textContent = "Checking...";
+  checkDependencies().finally(() => {
+    depRetryBtn.disabled = false;
+    depRetryBtn.textContent = "Retry Check";
+  });
+});
+
+// Check deps on startup
+checkDependencies();
+
 scanDisks();
 
 // ── Listen for tray "Unlock BitLocker" event ──

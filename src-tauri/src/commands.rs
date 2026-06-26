@@ -1,4 +1,5 @@
 use crate::bitlocker;
+use crate::deps;
 use crate::disk;
 
 pub struct AppState {
@@ -12,6 +13,28 @@ pub fn ping(msg: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn check_dependencies() -> Result<deps::DependencyStatus, String> {
+    log_info!("[CMD] check_dependencies");
+    Ok(deps::check_all())
+}
+
+#[tauri::command]
+pub async fn install_macfuse() -> Result<String, String> {
+    log_info!("[CMD] install_macfuse");
+    deps::install_macfuse(None)
+}
+
+#[tauri::command]
+pub fn open_system_settings_security() -> Result<(), String> {
+    log_info!("[CMD] open_system_settings_security");
+    std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security")
+        .output()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open System Settings: {}", e))
+}
+
+#[tauri::command]
 pub fn list_disks() -> Result<disk::DiskState, String> {
     log_info!("[CMD] list_disks");
     let volumes = disk::list_volumes()?;
@@ -19,7 +42,7 @@ pub fn list_disks() -> Result<disk::DiskState, String> {
 }
 
 #[tauri::command]
-pub fn unlock_and_mount(
+pub async fn unlock_and_mount(
     state: tauri::State<'_, AppState>,
     device: String,
     password: String,
@@ -29,12 +52,12 @@ pub fn unlock_and_mount(
 }
 
 #[tauri::command]
-pub fn unmount_and_lock() -> Result<String, String> {
+pub async fn unmount_and_lock() -> Result<String, String> {
     bitlocker::unmount_and_lock()
 }
 
 #[tauri::command]
-pub fn mount_ntfs(
+pub async fn mount_ntfs(
     state: tauri::State<'_, AppState>,
     device: String,
     volume_name: String,
@@ -44,7 +67,7 @@ pub fn mount_ntfs(
 }
 
 #[tauri::command]
-pub fn unmount_ntfs(
+pub async fn unmount_ntfs(
     mount_point: String,
 ) -> Result<String, String> {
     log_info!("[CMD] unmount_ntfs: mount_point={}", mount_point);
